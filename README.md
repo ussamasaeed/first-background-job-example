@@ -1,16 +1,20 @@
-# First Background Job (Python + FastAPI + Inngest)
+# First Background Job — Python + FastAPI + Inngest
 
-A small learning project demonstrating:
-- `GET /health` — normal request/response API.
-- `POST /reports` — immediately returns HTTP `202` and queues an 8-second report.
-- `GET /reports/{report_id}` — checks whether the report is queued, processing, or completed.
-- `say-hello` — Inngest event function triggered by `test/hello`, sleeping for 5 seconds.
-- `daily-clock-job` — a cron function scheduled for 08:00 every day (server/Dev Server timezone).
+A small learning project demonstrating the request/background-job/cron pattern.
+
+## Included endpoints and jobs
+
+- `GET /health` — returns `{"status":"ok"}`.
+- `POST /reports` — accepts `{"topic":"cats"}`, stores a pending report, sends `report/requested`, and immediately returns HTTP `202` with its `id` and `status`.
+- `GET /reports/{id}` — returns the saved report (`pending` first, then `done` with a `result`); unknown IDs return `404`.
+- `say-hello` — Inngest event function triggered by `test/hello`; waits five seconds.
+- `make-report` — triggered by `report/requested`; waits eight seconds, builds the result, and saves it in the in-memory map.
+- `daily-clock-job` — cron function scheduled for 08:00 every day, without an HTTP request.
 
 ## Requirements
 
 - Python 3.10+
-- Node.js/npm (only for running the Inngest Dev Server through `npx`)
+- Node.js/npm (to run the Inngest Dev Server with `npx`)
 
 ## 1. Install
 
@@ -20,7 +24,6 @@ python -m venv .venv
 source .venv/bin/activate
 # Windows PowerShell:
 # .venv\\Scripts\\Activate.ps1
-
 pip install -r requirements.txt
 ```
 
@@ -45,7 +48,7 @@ curl -i http://localhost:8000/health
 
 Expected: HTTP 200 and `{"status":"ok"}`.
 
-## 3. Start the Inngest Dev Server
+## 3. Start Inngest
 
 Open a second terminal in the project directory:
 
@@ -53,37 +56,39 @@ Open a second terminal in the project directory:
 npx inngest-cli@latest dev -u http://localhost:8000/api/inngest
 ```
 
-Open the dashboard at <http://localhost:8288>. The app should appear as `report-api`.
+Open <http://localhost:8288>. Find the `report-api` app and its functions.
 
 ### Test `say-hello`
 
-In the Inngest dashboard, open the `say-hello` function and invoke it with:
+Invoke `say-hello` from the dashboard with event data such as:
 
 ```json
 {"name":"test"}
 ```
 
-It should show the five-second sleep step and then complete with `Hello from the background!`.
+It should show the five-second sleep step and complete with `Hello from the background!`.
 
-## 4. Test the report background job
+## 4. Test Stage 2: fast accept, slow work later
 
-In a third terminal:
-
-```bash
-curl -i -X POST http://localhost:8000/reports
-```
-
-The API responds immediately with HTTP `202` and a `report_id`. Copy that ID into:
+Create a report (the response should arrive immediately with HTTP 202):
 
 ```bash
-curl http://localhost:8000/reports/PASTE_REPORT_ID_HERE
+curl -i -X POST http://localhost:8000/reports \\
+  -H "Content-Type: application/json" \\
+  -d '{"topic":"cats"}'
 ```
 
-The status should move from `queued` to `processing` and then `completed` after about eight seconds. When completed, the response includes the report result.
+Copy the returned `id`, then poll its status:
+
+```bash
+curl http://localhost:8000/reports/PASTE_ID_HERE
+```
+
+It should initially return `status: pending`. After the eight-second background step, it should return `status: done` and include a `result` object. Unknown IDs return HTTP 404.
 
 ## 5. Test the cron job
 
-`daily-clock-job` is configured with `0 8 * * *` (08:00 every day). It runs from the schedule without an HTTP request. To test it immediately during development, temporarily change the cron expression to `*/1 * * * *` (once per minute), wait for a run in the Inngest dashboard, then change it back to `0 8 * * *`.
+`daily-clock-job` uses `0 8 * * *` (08:00 every day). To see it run during development, temporarily change the cron expression in `app/main.py` to `*/1 * * * *` (once per minute), wait for a run in the Inngest dashboard, then restore `0 8 * * *`.
 
 ## 6. Publish to GitHub
 
@@ -92,16 +97,14 @@ Create an empty repository on GitHub, then run:
 ```bash
 git init
 git add .
-git commit -m "Stage 0-1: FastAPI and Inngest background jobs"
+git commit -m "Stage 2: 202 + background job + status endpoint"
 git branch -M main
 git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPOSITORY.git
 git push -u origin main
 ```
 
-Replace the remote URL with your own repository URL. GitHub publishing requires your GitHub account/authentication; this ZIP is ready to initialize and push.
+Replace the remote URL with your repository URL. GitHub publishing requires your GitHub account/authentication.
 
-## Notes / learning limitations
+## Learning note
 
-- The report state is kept in process memory to keep the assignment approachable. Restarting the API loses report status/results, and multiple API instances will not share state. A production app should persist jobs/results in a database.
-- The cron function is scheduled in the Inngest Dev Server's configured timezone. Confirm timezone settings before relying on a production schedule.
-- `INNGEST_DEV=1` is for local development. Do not use it when connecting the app to Inngest Cloud.
+Report state is deliberately stored in a Python dictionary, as requested for this assignment. It is lost when the API process restarts and is not shared across multiple API instances. A production system should persist report state/results in a database. The cron schedule uses the timezone configured for the Inngest Dev Server or deployment.
